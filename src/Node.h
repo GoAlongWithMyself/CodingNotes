@@ -10,6 +10,7 @@
 typedef enum NodeType {
     AST_NUMBER,
     AST_STRING,
+    AST_IDENT,
     AST_BLOCK,
     AST_SENTENCE
 } NodeType;

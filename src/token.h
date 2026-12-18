@@ -20,6 +20,7 @@ typedef enum TokenType {
     INDENT,  // 缩进增加
     DEDENT,  // 缩进减少
     SYMBOL,  // 符号
+    NEWLINE, // 逻辑行结束
 } TokenType;
 
 typedef struct Token {
@@ -29,7 +30,7 @@ typedef struct Token {
     char* str;       
     char* id;     
     double value;
-    char symbol;
+    char symbol[3];
 } Token;
 
 Token* CreateToken(TokenType type) {

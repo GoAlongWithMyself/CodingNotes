@@ -34,7 +34,7 @@ int _isNumber(char ch) {
 }
 
 int _isSymbol(char ch) {
-    return  (33 <= (int)ch && (int)ch <= 47 && ch != '.') ||
+    return  (33 <= (int)ch && (int)ch <= 47) ||
             (58 <= (int)ch && (int)ch <= 64) ||
             (91 <= (int)ch && (int)ch <= 96 && ch != '_') ||
             (123 <= (int)ch && (int)ch <= 126);
@@ -49,10 +49,43 @@ static int _isIdentChar(char ch) {
             c >= 0x80;   // UTF-8 多字节，中文等
 }
 
+static bool CanStartSignedNumber(Token* prev) {
+    if (!prev) return true;
+    switch (prev->type) {
+        case INDENT:
+        case DEDENT:
+        case NEWLINE:
+            return true;
+        case SYMBOL:
+            // 闭括号后是二元位置；用 strcmp 判断，避免误判
+            if (strcmp(prev->symbol, ")") == 0 ||
+                strcmp(prev->symbol, "]") == 0 ||
+                strcmp(prev->symbol, "}") == 0) {
+                return false;
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool EatNumberToken(Lexer* lexer, char* err, size_t errCap) {
     size_t start = lexer->currentPos;
     size_t pos = start;
 
+    // 可选正负号
+    if (pos < (size_t)lexer->codeLength &&
+        (lexer->code[pos] == '+' || lexer->code[pos] == '-')) {
+        pos++;
+    }
+
+    // 符号后必须紧跟数字，否则不是数字字面量
+    if (pos >= (size_t)lexer->codeLength || !_isNumber(lexer->code[pos])) {
+        snprintf(err, errCap, "数字缺少数字部分");
+        return false;
+    }
+
+    // 整数部分（原逻辑，从 pos 继续）
     while (pos < (size_t)lexer->codeLength && _isNumber(lexer->code[pos])) pos++;
 
     if (pos < (size_t)lexer->codeLength && lexer->code[pos] == '.') {
@@ -110,7 +143,6 @@ bool EatNumberToken(Lexer* lexer, char* err, size_t errCap) {
     tok->originLength = len;
     tok->str = NULL;
     tok->value = v;
-    tok->symbol = 0;
 
     if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
         FreeToken(tok);
@@ -123,17 +155,37 @@ bool EatNumberToken(Lexer* lexer, char* err, size_t errCap) {
 }
 
 bool EatSymbolToken(Lexer* lexer, char* err, size_t errCap) {
-    char ch = lexer->code[lexer->currentPos];
+    size_t pos = lexer->currentPos;
+    size_t len = 1;
+
+    if (pos + 1 < (size_t)lexer->codeLength) {
+        char a = lexer->code[pos];
+        char b = lexer->code[pos + 1];
+
+        if ((a == '=' && b == '=') ||
+            (a == '!' && b == '=') ||
+            (a == '>' && b == '=') ||
+            (a == '<' && b == '=') ||
+            (a == '&' && b == '&') ||
+            (a == '|' && b == '|')) {
+            len = 2;
+        }
+    }
 
     Token* tok = CreateToken(SYMBOL);
-    if (!tok) {
-        snprintf(err, errCap, "内存不足");
-        return false;
-    }
-    tok->origin = lexer->code + lexer->currentPos;
-    tok->originLength = 1;
+    if (!tok) { snprintf(err, errCap, "内存不足"); return false; }
+
+    tok->origin = lexer->code + pos;
+    tok->originLength = len;
     tok->str = NULL;
-    tok->symbol = ch;
+
+    tok->symbol[0] = lexer->code[pos];
+    if (len == 2) {
+        tok->symbol[1] = lexer->code[pos + 1];
+        tok->symbol[2] = '\0';
+    } else {
+        tok->symbol[1] = '\0';
+    }
 
     if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
         FreeToken(tok);
@@ -141,7 +193,7 @@ bool EatSymbolToken(Lexer* lexer, char* err, size_t errCap) {
         return false;
     }
 
-    lexer->currentPos++;
+    lexer->currentPos += (int)len;
     return true;
 }
 
@@ -220,7 +272,6 @@ bool EatStringToken(Lexer* lexer, char* err, size_t errCap) {
     tok->originLength = pos - start;   // 含两个引号
     tok->str = buf;                    // 解码后的内容
     tok->value = 0;
-    tok->symbol = 0;
 
     if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
         FreeToken(tok);
@@ -262,7 +313,6 @@ bool EatIdentToken(Lexer* lexer, char* err, size_t errCap) {
     tok->str = NULL;
     tok->id = id;      // IDENT 拥有 NUL 结尾文本
     tok->value = 0;
-    tok->symbol = 0;
 
     if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
         FreeToken(tok);
@@ -286,13 +336,30 @@ TokenVec* Scan(const char* code, char* err, size_t errCap) {
     indentStack[0] = 0;
 
     bool atLineStart = true;
+    bool lineHasToken = false;   // 本行是否产出过 token
 
     while (lexer->currentPos < lexer->codeLength) {
         int ch = GetChar(lexer);
         if (ch == EOF) break;
 
         if (ch == '\r') { lexer->currentPos++; continue; }
-        if (ch == '\n') { lexer->currentPos++; atLineStart = true; continue; }
+
+        if (ch == '\n') {
+            if (lineHasToken) {
+                Token* tok = CreateToken(NEWLINE);
+                if (!tok) { FreeLexer(lexer); snprintf(err, errCap, "内存不足"); return NULL; }
+                tok->origin = lexer->code + lexer->currentPos;
+                tok->originLength = 1;
+                if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
+                    FreeToken(tok); FreeLexer(lexer);
+                    snprintf(err, errCap, "token 入队失败"); return NULL;
+                }
+            }
+            lexer->currentPos++;
+            atLineStart = true;
+            lineHasToken = false;
+            continue;
+        }
 
         if (atLineStart) {
             size_t indentStart = lexer->currentPos;
@@ -305,7 +372,7 @@ TokenVec* Scan(const char* code, char* err, size_t errCap) {
                 else break;
             }
 
-            // 空行 / 文件末尾：不参与缩进
+            // 空行 / 文件末尾：不参与缩进，也不发 NEWLINE
             char next = (lexer->currentPos < lexer->codeLength)
                         ? lexer->code[lexer->currentPos] : '\0';
             if (next == '\n' || next == '\r' || next == '\0') {
@@ -354,19 +421,45 @@ TokenVec* Scan(const char* code, char* err, size_t errCap) {
             continue;
         }
 
-        // 行中空白跳过（含真 TAB，避免走进 EatIdentToken 报错）
         if (ch == ' ' || ch == '\t') { lexer->currentPos++; continue; }
 
         bool ok = true;
-        if (_isNumber((char)ch))          ok = EatNumberToken(lexer, err, errCap);
+        if (_isNumber((char)ch)) {
+            ok = EatNumberToken(lexer, err, errCap);
+        }
+        else if (ch == '+' || ch == '-') {
+            char next = (lexer->currentPos + 1 < lexer->codeLength)
+                        ? lexer->code[lexer->currentPos + 1] : '\0';
+            Token* prev = (lexer->tokens->size > 0)
+                        ? lexer->tokens->data[lexer->tokens->size - 1] : NULL;
+
+            if (CanStartSignedNumber(prev) && _isNumber(next)) {
+                ok = EatNumberToken(lexer, err, errCap);
+            } else {
+                ok = EatSymbolToken(lexer, err, errCap);
+            }
+        }
         else if (ch == '"')               ok = EatStringToken(lexer, err, errCap);
         else if (_isSymbol((char)ch))     ok = EatSymbolToken(lexer, err, errCap);
         else                              ok = EatIdentToken(lexer, err, errCap);
 
         if (!ok) { FreeLexer(lexer); return NULL; }
+        lineHasToken = true;
     }
 
-    // 文件末尾：弹空缩进栈
+    // 文件末尾：最后一行有内容但没换行，补一个 NEWLINE
+    if (lineHasToken) {
+        Token* tok = CreateToken(NEWLINE);
+        if (!tok) { FreeLexer(lexer); snprintf(err, errCap, "内存不足"); return NULL; }
+        tok->origin = lexer->code + lexer->codeLength;
+        tok->originLength = 0;
+        if (PushBackTokenVec(lexer->tokens, tok) != ERROR_SUCCESS) {
+            FreeToken(tok); FreeLexer(lexer);
+            snprintf(err, errCap, "token 入队失败"); return NULL;
+        }
+    }
+
+    // 弹空缩进栈
     while (indentTop > 0) {
         indentTop--;
         Token* tok = CreateToken(DEDENT);

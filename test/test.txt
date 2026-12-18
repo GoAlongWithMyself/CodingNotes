@@ -1,4 +1,5 @@
-only when niu > niu0 :
-    "光电效应发生"
-    1.0 > 2.0
-    "1.0 > 2.0"
+concept context :
+concept system:
+
+when context.delta_q == 0 and system.delta_Q == 0:
+    "绝热过程"

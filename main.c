@@ -9,6 +9,7 @@ static const char* TypeName(TokenType t) {
         case DEDENT: return "DEDENT";
         case IDENT:  return "IDENT";
         case SYMBOL: return "SYMBOL";
+        case NEWLINE:return "NEWLINE";
         default:     return "?";
     }
 }
@@ -56,8 +57,8 @@ int main(int argc, char* argv[]) {
     for (size_t i = 0; i < tokens->size; i++) {
         Token* t = tokens->data[i];
         printf("[%2zu] %-6s origin=\"%.*s\"",
-               i, TypeName(t->type),
-               (int)t->originLength, t->origin);
+                i, TypeName(t->type),
+                (int)t->originLength, t->type!=NEWLINE?t->origin:"NEWLINE");
 
         switch (t->type) {
             case NUMBER:
@@ -70,11 +71,12 @@ int main(int argc, char* argv[]) {
                 printf("  id=\"%s\"", t->id ? t->id : "(null)");
                 break;
             case SYMBOL:
-                printf("  symbol='%c'(0x%02X)", t->symbol,
-                       (unsigned char)t->symbol);
+                printf("  symbol='%s'(0x%02X)", t->symbol,
+                    (unsigned char)t->symbol[0]);
                 break;
             case INDENT: printf("  (indent)"); break;
             case DEDENT: printf("  (dedent)"); break;
+            case NEWLINE: printf("  (newline)"); break;
             default:
                 break;
         }
